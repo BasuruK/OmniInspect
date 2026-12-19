@@ -77,7 +77,9 @@ jobs:
       - name: Install govulncheck
         run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
 
+      # PRs already get this scan from the `vuln` job in go.yml; keep it gating releases here.
       - name: Check for Go vulnerabilities
+        if: github.event_name != 'pull_request'
         run: govulncheck -show traces,verbose ./...
         env:
           CGO_ENABLED: 1

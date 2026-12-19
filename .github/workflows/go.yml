@@ -6,8 +6,9 @@ name: Go
 on:
   push:
     branches: [ "main" ]
+  # No branch filter: this also runs for pull requests stacked on another branch (e.g. #149),
+  # which a `branches: [main]` filter would skip.
   pull_request:
-    branches: [ "main" ]
 
 jobs:
 

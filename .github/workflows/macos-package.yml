@@ -6,8 +6,8 @@
 name: macOS package
 
 on:
+  # No branch filter so stacked pull requests are checked too.
   pull_request:
-    branches: [ "main" ]
   workflow_call:
     inputs:
       version:

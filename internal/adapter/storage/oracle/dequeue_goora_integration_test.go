@@ -609,3 +609,17 @@ func TestDequeueGoOra_SteadyState(t *testing.T) {
 		t.Fatalf("dequeued %d messages, want %d", got, want)
 	}
 }
+
+// Deploy statements run to completion whatever the caller's deadline says (ODPI
+// never applied it); queries honour it.
+func TestExecuteStatementIgnoresCallerDeadlineGoOra(t *testing.T) {
+	e := itAdapter(t)
+	ctx, cancel := context.WithCancel(e.ctx)
+	cancel()
+	if err := e.oa.ExecuteStatement(ctx, "BEGIN NULL; END;"); err != nil {
+		t.Fatalf("ExecuteStatement with a cancelled context = %v", err)
+	}
+	if _, err := e.oa.Fetch(ctx, "SELECT 1 FROM dual"); err == nil {
+		t.Fatal("Fetch with a cancelled context should fail")
+	}
+}

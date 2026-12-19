@@ -253,10 +253,15 @@ func (m *Model) Init() tea.Cmd { ... }
 
 ### CGO / Oracle Code
 
-When changing Oracle dequeueing or CGO code, keep Go and C sides aligned across:
+There are two Oracle adapters selected by build constraints (see `internal/adapter/storage/oracle/doc.go`): ODPI-C on Windows (`windows && !goora`), pure-Go go-ora elsewhere. Keep them behaviourally aligned.
+
+ODPI-C (Windows): when changing dequeueing or CGO code, keep Go and C sides aligned across:
 - `internal/adapter/storage/oracle/oracle_adapter.go`
+- `internal/adapter/storage/oracle/dequeue_odpi.go`
 - `internal/adapter/storage/oracle/dequeue_ops.c`
 - `internal/adapter/storage/oracle/dequeue_ops.h`
+
+go-ora (macOS/Linux): `oracle_adapter_goora.go`, `dequeue_goora.go`. Never bind the dequeue OUT collections directly (go-ora 3.0.1 crashes); keep the ref-cursor block. Live tests: set `OMNI_GOORA_TEST_*` (see `dequeue_goora_integration_test.go`).
 
 ## File Organization
 

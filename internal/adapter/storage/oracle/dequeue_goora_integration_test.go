@@ -102,10 +102,14 @@ func (e *itEnv) itSubscriber(t *testing.T, batch, wait int) domain.Subscriber {
 	return *sub
 }
 
+func (e *itEnv) sendErr(text string) error {
+	return e.oa.ExecuteWithParams(e.ctx, "BEGIN OMNI_TRACER_API.Trace_Message(:m, :l); END;",
+		map[string]interface{}{"m": text, "l": "INFO"})
+}
+
 func (e *itEnv) send(t *testing.T, text string) {
 	t.Helper()
-	if err := e.oa.ExecuteWithParams(e.ctx, "BEGIN OMNI_TRACER_API.Trace_Message(:m, :l); END;",
-		map[string]interface{}{"m": text, "l": "INFO"}); err != nil {
+	if err := e.sendErr(text); err != nil {
 		t.Fatalf("send event: %v", err)
 	}
 }
@@ -214,16 +218,17 @@ func TestDequeueGoOra_AppWaitValue(t *testing.T) {
 	}
 
 	// A message arriving during the wait wakes the dequeue early.
-	done := make(chan struct{})
+	sendDone := make(chan error, 1)
 	go func() {
 		time.Sleep(1500 * time.Millisecond)
-		e.send(t, itLabel+" wake-up")
-		close(done)
+		sendDone <- e.sendErr(itLabel + " wake-up")
 	}()
 	start = time.Now()
 	msgs, _, n, err := e.oa.BulkDequeueTracerMessages(e.ctx, sub)
 	elapsed = time.Since(start)
-	<-done
+	if sendErr := <-sendDone; sendErr != nil {
+		t.Fatalf("send event: %v", sendErr)
+	}
 	if err != nil || n != 1 {
 		t.Fatalf("dequeue during wait: n=%d err=%v", n, err)
 	}
@@ -426,6 +431,9 @@ func TestFetchGoOra_ValuesAndErrors(t *testing.T) {
 		{"SELECT 1000000 FROM dual", "1000000"},
 		{"SELECT 'ü € 日本' FROM dual", "ü € 日本"},
 		{"SELECT CAST(NULL AS VARCHAR2(5)) FROM dual", ""},
+		{"SELECT CAST(NULL AS NUMBER) FROM dual", ""},
+		{"SELECT TO_CLOB('clob text ü') FROM dual", "clob text ü"},
+		{"SELECT TO_DATE('2026-01-02 03:04:05','YYYY-MM-DD HH24:MI:SS') FROM dual", "2026-01-02T03:04:05"}, // zone suffix depends on the client's zone
 		{"SELECT 'a' FROM dual WHERE 1 = 0", "<no rows>"},
 	}
 	for _, c := range cases {
@@ -437,6 +445,9 @@ func TestFetchGoOra_ValuesAndErrors(t *testing.T) {
 			if len(got) != 0 {
 				t.Errorf("%s = %v, want no rows", c.query, got)
 			}
+			continue
+		}
+		if len(got) == 1 && strings.HasPrefix(c.query, "SELECT TO_DATE") && strings.HasPrefix(got[0], c.want) {
 			continue
 		}
 		if len(got) != 1 || got[0] != c.want {
@@ -537,5 +548,64 @@ func TestTracerServiceEndToEndGoOra(t *testing.T) {
 		WHERE QUEUE_NAME = :q AND CONSUMER_NAME = :s`, map[string]interface{}{"q": domain.QueueName, "s": name})
 	if err != nil || len(left) != 1 || left[0] != "0" {
 		t.Fatalf("subscriber still registered after shutdown: %v %v", left, err)
+	}
+}
+
+// The listener opens a ref cursor on every dequeue, around the clock. Pin the pool
+// to one session and run well past a typical open_cursors limit (300): a cursor or
+// temp-LOB leak per dequeue would surface as ORA-01000 or a growing counter.
+func TestDequeueGoOra_SteadyState(t *testing.T) {
+	e := itAdapter(t)
+	e.oa.db.SetMaxOpenConns(1)
+	bs, _ := domain.NewBatchSize(50)
+	name := "OMNI_GOORA_IT_" + strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", ""))[:16]
+	sub, err := domain.NewSubscriber(name, bs, domain.MinWaitTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.oa.RegisterNewSubscriber(e.ctx, *sub); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.oa.UnregisterSubscriber(context.Background(), *sub) })
+
+	stat := func(label string) {
+		rows, err := e.oa.Fetch(e.ctx, `SELECT n.name || '=' || s.value FROM v$mystat s JOIN v$statname n ON n.statistic# = s.statistic#
+			WHERE n.name IN ('opened cursors current', 'session cursor cache count')`)
+		t.Logf("session counters %s: %v (err=%v)", label, rows, err)
+	}
+	tempLobs := func() string {
+		rows, err := e.oa.Fetch(e.ctx, `SELECT COUNT(*) FROM v$temporary_lobs WHERE sid = SYS_CONTEXT('USERENV','SID')`)
+		if err != nil || len(rows) != 1 {
+			return "n/a"
+		}
+		return rows[0]
+	}
+	stat("before")
+	lobsBefore := tempLobs()
+
+	// Every round sends an event first so the dequeue returns at once (the minimum
+	// wait is 1 s); rounds 100, 200, ... also send a 100 KB LOB event; the last
+	// rounds are empty dequeues with the 1 s wait.
+	const rounds = 700
+	got := 0
+	for i := 0; i < rounds+5; i++ {
+		if i < rounds {
+			if err := e.sendErr(fmt.Sprintf("%s steady %d", itLabel, i)); err != nil {
+				t.Fatal(err)
+			}
+			if i%100 == 50 {
+				e.sendBig(t, 100_000)
+			}
+		}
+		_, _, n, err := e.oa.BulkDequeueTracerMessages(e.ctx, *sub)
+		if err != nil {
+			t.Fatalf("round %d: %v", i, err)
+		}
+		got += n
+	}
+	stat("after")
+	t.Logf("%d dequeues on one pinned session returned %d messages; temp LOBs before=%s after=%s", rounds, got, lobsBefore, tempLobs())
+	if want := rounds + 7; got != want { // one event per round + 7 LOB events (i%100 == 50)
+		t.Fatalf("dequeued %d messages, want %d", got, want)
 	}
 }

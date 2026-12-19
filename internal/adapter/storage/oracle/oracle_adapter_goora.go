@@ -13,6 +13,7 @@ import (
 	"time"
 
 	go_ora "github.com/sijms/go-ora/v3"
+	"github.com/sijms/go-ora/v3/configurations"
 	"github.com/sijms/go-ora/v3/network"
 )
 
@@ -46,6 +47,7 @@ const (
 type OracleAdapter struct {
 	db     *sql.DB
 	config domain.DatabaseSettings
+	dialer configurations.DialerContext // overridable in tests
 }
 
 // NewOracleAdapter creates a new OracleAdapter and injects configuration.
@@ -53,7 +55,7 @@ func NewOracleAdapter(cfg *domain.DatabaseSettings) *OracleAdapter {
 	if cfg == nil {
 		return nil
 	}
-	return &OracleAdapter{config: *cfg}
+	return &OracleAdapter{config: *cfg, dialer: keepAliveDialer()}
 }
 
 // keepAliveDialer is handed to go-ora so TCP keepalive behaviour is explicit.
@@ -82,7 +84,7 @@ func (oa *OracleAdapter) Connect(ctx context.Context) error {
 	if !ok {
 		return fmt.Errorf("failed to create database connection: unexpected connector type %T", connector)
 	}
-	oraConnector.Dialer(keepAliveDialer())
+	oraConnector.Dialer(oa.dialer)
 
 	db := sql.OpenDB(oraConnector)
 	db.SetMaxOpenConns(maxOpenConns)
@@ -160,9 +162,18 @@ func (oa *OracleAdapter) FetchWithParams(ctx context.Context, query string, para
 	return results, nil
 }
 
-// ExecuteStatement executes a statement without results (DML, DDL, PL/SQL).
+// ExecuteStatement executes a statement without results. It is used to deploy the
+// tracer and permission packages (CREATE OR REPLACE types/packages, queue
+// initialisation) and to drop the permission package.
+//
+// The caller's cancellation and deadline are deliberately NOT applied, as with the
+// ODPI adapter (which ignored ctx for every call): callers such as the MCP
+// connect_database tool wrap the whole deploy in a 5 s deadline that ODPI never
+// enforced, and aborting a deploy half way would leave the package spec and body
+// out of step. Other calls (queries, register/unregister, dequeue, connect) do
+// honour the context.
 func (oa *OracleAdapter) ExecuteStatement(ctx context.Context, query string) error {
-	return oa.ExecuteWithParams(ctx, query, nil)
+	return oa.ExecuteWithParams(context.WithoutCancel(ctx), query, nil)
 }
 
 // ExecuteWithParams executes a non-SELECT statement with named parameters.

@@ -110,12 +110,14 @@ def launch(root):
 def updater_limits(tarball):
     print("::group::Known limitation: in-app updater (non-failing)")
     with tarfile.open(tarball) as tf:
-        for m in tf.getmembers():
+        members = tf.getmembers()
+        for m in members:
             if m.isreg() and m.size > UPDATER_MAX_ENTRY:
                 print(f"::warning::updater would reject {m.name} ({m.size} B > {UPDATER_MAX_ENTRY} B entry cap, updater.go:32)")
-            elif not m.isreg() and not m.isdir():
-                print(f"::warning::updater would drop non-regular entry {m.name} (updater.go:649)")
-        nested = [m.name for m in tf.getmembers() if m.isreg() and "/" in m.name.lstrip("./")]
+        links = [m.name for m in members if not m.isreg() and not m.isdir()]
+        if links:
+            print(f"::warning::updater would drop {len(links)} symlink entries (updater.go:649), e.g. {links[0]}")
+        nested = [m.name for m in members if m.isreg() and "/" in m.name.lstrip("./")]
         if nested:
             print(f"::warning::updater flattens nested paths to basename (updater.go:699): {len(nested)} files affected")
     print("::endgroup::")

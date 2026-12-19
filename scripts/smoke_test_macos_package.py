@@ -104,7 +104,14 @@ def launch(root):
         out = (e.stdout or b"").decode(errors="replace") + (e.stderr or b"").decode(errors="replace")
         rc = "timeout (still running = past dyld)"
     print(f"  exit: {rc}\n  output: {out.strip()[:600]!r}")
-    return [] if not DYLD_ERR.search(out) else [f"dyld error on launch: {out.strip()[:400]}"]
+    if DYLD_ERR.search(out):
+        return [f"dyld error on launch: {out.strip()[:400]}"]
+    # Positive evidence of reaching application code: still running at the timeout, or a
+    # normal exit (the expected no-TTY error exits 1). A signal death (negative return
+    # code) without a dyld message proves nothing, so it fails.
+    if isinstance(rc, int) and rc < 0:
+        return [f"omniview was killed by signal {-rc} before startup could be observed: {out.strip()[:400]}"]
+    return []
 
 
 def updater_limits(tarball):

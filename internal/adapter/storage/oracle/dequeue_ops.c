@@ -1,3 +1,5 @@
+//go:build windows && !goora
+
 #include <dpi.h>
 #include <stdlib.h>
 #include <string.h>

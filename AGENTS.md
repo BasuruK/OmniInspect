@@ -47,8 +47,8 @@ make install                  # go mod download && go mod tidy
 
 - **Always use `make build` or `make run`** - never `go run cmd/omniview/main.go`
 - The Makefile sets required CGO environment variables and Oracle client linker paths
-- On macOS ARM64, Oracle Instant Client is at `/opt/oracle/instantclient_23_7`
-- On Windows, Oracle Instant Client is at `C:\oracle_inst\instantclient_23_7`
+- On macOS, no Oracle client is needed: the pure-Go go-ora adapter is built with `CGO_ENABLED=0` (see `internal/adapter/storage/oracle/doc.go`)
+- On Windows (ODPI-C adapter), Oracle Instant Client is at `C:\oracle_inst\instantclient_23_7`
 
 ## Architecture
 

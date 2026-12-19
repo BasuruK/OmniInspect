@@ -233,7 +233,7 @@ This ensures:
 
 **Jobs:**
 1. `build-windows` — Runs on `windows-latest`, builds `omniview.exe` + `odpi.dll`, packages into `.zip`
-2. `build-macos` — Runs on `macos-latest`, builds `omniview` + `libodpi.dylib`, packages into `.tar.gz`
+2. `build-macos` — Runs on `macos-latest`, builds the pure-Go `omniview` (`CGO_ENABLED=0`, no ODPI/Instant Client), packages it alone into `.tar.gz` (one plain `omniview` entry; `./`-prefixed entries are skipped by the updater)
 3. `publish` — Runs on `ubuntu-latest`, downloads artifacts from both build jobs, creates a GitHub Release with auto-generated release notes, uploads both archives as assets
 
 ---
@@ -522,7 +522,7 @@ Next time any user runs OmniView, the updater checks `/releases/latest`, sees `v
 | Platform | Architecture | Archive Format | Binary Name | Native Library | CI Runner |
 |----------|-------------|----------------|-------------|----------------|-----------|
 | Windows | amd64 (x64) | `.zip` | `omniview.exe` | `odpi.dll` | `windows-latest` |
-| macOS | arm64 (Apple Silicon) | `.tar.gz` | `omniview` | `libodpi.dylib` | `macos-latest` |
+| macOS | arm64 (Apple Silicon) | `.tar.gz` | `omniview` | none (pure Go) | `macos-latest` |
 
 ### How the updater selects the correct asset
 

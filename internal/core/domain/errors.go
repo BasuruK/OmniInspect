@@ -52,6 +52,11 @@ var (
 	ErrPackageEndMarkerNotFound   = errors.New("package end marker not found")
 	ErrProcedureEndMarkerNotFound = errors.New("procedure end marker not found")
 
+	// Oracle adapter errors
+	ErrDatabaseNotConnected  = errors.New("database connection is not established")
+	ErrUnsupportedParameter  = errors.New("unsupported parameter type")
+	ErrDequeueResultMismatch = errors.New("dequeue result mismatch")
+
 	// Permission errors
 	ErrPermissionDenied      = errors.New("permission denied")
 	ErrMissingPermissions    = errors.New("missing required permissions")

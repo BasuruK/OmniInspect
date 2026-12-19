@@ -9,6 +9,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.11.6
 	github.com/google/uuid v1.6.0
 	github.com/modelcontextprotocol/go-sdk v1.6.1
+	github.com/sijms/go-ora/v3 v3.0.1
 	go.etcd.io/bbolt v1.4.3
 )
 

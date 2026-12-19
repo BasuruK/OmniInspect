@@ -56,19 +56,13 @@ ifeq ($(DETECTED_OS),Windows)
         RM_CMD = rmdir /s /q
         DEL_CMD = del /f /q
     endif
-else ifeq ($(DETECTED_OS),MacOS)
-    # MacOS settings
-    INSTANT_CLIENT_DIR ?= /opt/oracle/instantclient_23_7
-    INSTANT_CLIENT_INCLUDE = $(INSTANT_CLIENT_DIR)/sdk/include
-    LDFLAGS = -dynamiclib -arch arm64 \
-        -install_name @executable_path/third_party/odpi/lib/libodpi.dylib \
-        -Wl,-rpath,@executable_path/instantclient_23_7
-    CFLAGS = -O2 -Wall $(INCLUDE) -I$(INSTANT_CLIENT_INCLUDE) -arch arm64
-    TARGET = $(ODPI_BASE)/lib/libodpi.dylib
-    LIBS = -L$(INSTANT_CLIENT_DIR) -lclntsh
+else
     MKDIR_CMD = mkdir -p
     RM_CMD = rm -rf
 endif
+
+# macOS and Linux use the pure-Go go-ora adapter (see internal/adapter/storage/oracle/doc.go):
+# no ODPI-C, no Oracle Instant Client, no cgo. Only Windows still builds ODPI-C.
 
 # ============================================================================
 # Go Application Build Configuration
@@ -79,22 +73,14 @@ MAIN_PATH = cmd/omniview
 VERSION ?= dev
 GO_LDFLAGS = -ldflags "-X OmniView/internal/app.Version=$(VERSION)"
 
-# Export CGO flags for Go build (picked up automatically by go build)
-# Note: The actual library linking is done in the Go files via #cgo directives
-# For local development, use rpath to system Oracle Instant Client
-# For release builds (RELEASE=1), use @executable_path for distribution
-ifeq ($(DETECTED_OS),MacOS)
-    export CGO_CFLAGS = -I$(PWD)/$(ODPI_BASE)/include
-    ifeq ($(RELEASE),1)
-        # Release build: use @executable_path for distribution
-        export CGO_LDFLAGS = -Wl,-rpath,@executable_path -Wl,-rpath,@executable_path/third_party/odpi/lib -Wl,-rpath,@executable_path/instantclient_23_7
-    else
-        # Local dev build: use system Oracle Instant Client path
-        export CGO_LDFLAGS = -Wl,-rpath,@executable_path -Wl,-rpath,@executable_path/third_party/odpi/lib -Wl,-rpath,$(INSTANT_CLIENT_DIR)
-    endif
-else ifeq ($(DETECTED_OS),Windows)
+# Windows still uses ODPI-C through cgo: export the flags the Go build needs.
+# macOS/Linux build the pure-Go adapter with cgo switched off, so the result is one
+# self-contained binary.
+ifeq ($(DETECTED_OS),Windows)
     export CGO_CFLAGS = -I$(PWD)/$(ODPI_BASE)/include
     export CGO_LDFLAGS = -L$(PWD)/$(ODPI_BASE)/lib -lodpi -L$(INSTANT_CLIENT_DIR) -loci
+else
+    export CGO_ENABLED = 0
 endif
 
 # ============================================================================
@@ -106,10 +92,17 @@ endif
 
 # Build ODPI-C library only
 .PHONY: odpi
+ifeq ($(DETECTED_OS),Windows)
 odpi: $(TARGET)
+else
+odpi:
+	@echo "[INFO] ODPI-C is only built on Windows; this platform uses the pure-Go go-ora driver"
+endif
 
+ifeq ($(DETECTED_OS),Windows)
 $(ODPI_BASE)/build/%.o: $(ODPI_BASE)/src/%.c | $(ODPI_BASE)/build
 	$(CC) $(CFLAGS) -c $< -o $@
+endif
 
 $(ODPI_BASE)/build:
 ifeq ($(DETECTED_OS),Windows)
@@ -133,6 +126,7 @@ else
 	@$(MKDIR_CMD) $(ODPI_BASE)/lib
 endif
 
+ifeq ($(DETECTED_OS),Windows)
 $(TARGET): $(ODPI_OBJ) | $(ODPI_BASE)/lib
 	$(CC) $(LDFLAGS) -o $@ $^ $(LIBS)
 ifeq ($(DETECTED_OS),Windows)
@@ -142,10 +136,15 @@ ifeq ($(DETECTED_OS),Windows)
 	@$(COPY_CMD) $(subst /,\,$(TARGET)) . >nul && echo Copied odpi.dll to workspace root
     endif
 endif
+endif
 
 # Check dependencies before building Go app
 .PHONY: deps
+ifeq ($(DETECTED_OS),Windows)
 deps: $(TARGET)
+else
+deps:
+endif
 	@echo "[INFO] Checking dependencies..."
 	@echo "[OK] All dependencies ready"
 
@@ -259,12 +258,13 @@ lint:
 
 # Check for known vulnerabilities in dependencies and the Go standard library.
 # govulncheck is run via `go run` so no local install or PATH setup is needed.
-# The ODPI include path is set here explicitly: oracle_adapter.go declares
-# #cgo directives only for darwin and windows, so on Linux the cgo package
-# cannot compile without it. govulncheck resolves call graphs from source and
-# never links, so the Oracle client libraries are not required.
+# On Windows the cgo adapter is analysed, so the ODPI include path is set; it
+# resolves call graphs from source and never links, so the Oracle client
+# libraries are not required. Elsewhere the pure-Go adapter is analysed (cgo off).
 .PHONY: vuln
+ifeq ($(DETECTED_OS),Windows)
 vuln: export CGO_CFLAGS = -I$(CURDIR)/$(ODPI_BASE)/include
+endif
 vuln:
 	@echo "[VULN] Scanning for known vulnerabilities..."
 	go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
@@ -304,12 +304,9 @@ ifeq ($(DETECTED_OS),Windows)
 	@echo "[OK] Created omniview-windows-amd64-$(RELEASE_TAG).zip.sha256"
 else ifeq ($(DETECTED_OS),MacOS)
 	@echo "[RELEASE] Creating macOS arm64 archive..."
-	@mkdir -p release
-	@cp $(BINARY_NAME) release/
-	@cp $(ODPI_BASE)/lib/libodpi.dylib release/ 2>/dev/null || true
-	@tar -czf omniview-darwin-arm64-$(RELEASE_TAG).tar.gz -C release .
+	@# The pure-Go binary is the whole package: one plain "omniview" entry, no dylibs.
+	@COPYFILE_DISABLE=1 tar -czf omniview-darwin-arm64-$(RELEASE_TAG).tar.gz $(BINARY_NAME)
 	@shasum -a 256 omniview-darwin-arm64-$(RELEASE_TAG).tar.gz | awk '{print $$1 "  " $$2}' > omniview-darwin-arm64-$(RELEASE_TAG).tar.gz.sha256
-	@rm -rf release
 	@echo "[OK] Created omniview-darwin-arm64-$(RELEASE_TAG).tar.gz"
 	@echo "[OK] Created omniview-darwin-arm64-$(RELEASE_TAG).tar.gz.sha256"
 endif
@@ -366,7 +363,7 @@ help:
 	@echo "  make release                      - Build and package for distribution"
 	@echo "  make release VERSION=v1.0.0       - Package with specific version"
 	@echo "  make publish VERSION=1.0.0        - Build, tag and push to remote (GitHub Actions handles packaging)"
-	@echo "  make odpi                         - Build only ODPI-C library"
+	@echo "  make odpi                         - Build only ODPI-C library (Windows only)"
 	@echo "  make deps                         - Check/build dependencies"
 	@echo "  make clean                        - Remove all build artifacts"
 	@echo "  make test                         - Run tests"

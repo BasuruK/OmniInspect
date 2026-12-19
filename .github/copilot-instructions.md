@@ -16,7 +16,7 @@
 ## Build And Test
 - Use `make build`, `make run`, `make test`, `make fmt`, and `make lint` from the repo root.
 - Do not use `go run cmd/omniview/main.go`; the Makefile sets the CGO flags and Oracle client linker paths required for this project.
-- Oracle development depends on Instant Client and ODPI-C artifacts. On macOS ARM64, the default Instant Client path in the Makefile is `/opt/oracle/instantclient_23_7`.
+- Windows Oracle development depends on Instant Client and ODPI-C artifacts. macOS/Linux use the pure-Go go-ora adapter (no Instant Client, `CGO_ENABLED=0`); see `internal/adapter/storage/oracle/doc.go`.
 - For setup and packaging details, use `scripts/setup_odpi.py`, the `Makefile`, and `README.md` rather than duplicating release steps in code changes.
 
 ## Conventions

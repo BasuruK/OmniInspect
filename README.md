@@ -262,27 +262,41 @@ Before building OmniView, ensure you have the following installed:
 
 | Requirement | Version | Description |
 |-------------|---------|-------------|
-| **Go** | 1.24+ | Programming language |
-| **Oracle Instant Client** | 23.7+ | Oracle database client libraries |
-| **GCC/Clang** | Any recent version | C compiler for CGO |
+| **Go** | see `go.mod` | Programming language |
 | **make** | Any recent version | Build automation |
+
+OmniView talks to Oracle through one of two drivers, chosen at build time (see
+`internal/adapter/storage/oracle/doc.go`):
+
+| Platform | Driver | Extra requirements |
+|----------|--------|--------------------|
+| macOS, Linux | [go-ora](https://github.com/sijms/go-ora) (pure Go, `CGO_ENABLED=0`) | **None.** No Oracle Instant Client, no C compiler. One self-contained binary. |
+| Windows | ODPI-C (cgo) | Oracle Instant Client 23.7+, a GCC toolchain (MinGW), Python (for the ODPI setup script) |
+
+Oracle Database 19c and newer are the supported targets (tested on 19c).
 
 ### Platform-Specific Requirements
 
-#### macOS (Apple Silicon)
-- Oracle Instant Client for ARM64
-- Download from: [Oracle Instant Client macOS ARM64](https://www.oracle.com/database/technologies/instant-client/macos-arm64-downloads.html)
+#### macOS (Apple Silicon) and Linux
+- Nothing beyond Go and make. `make build` produces a single binary.
 
 #### Windows
-- Oracle Instant Client for x64
+- Oracle Instant Client for x64, extracted to `C:\oracle_inst\instantclient_23_7`
 - Download from: [Oracle Instant Client Windows x64](https://www.oracle.com/database/technologies/instant-client/winx64-64-downloads.html)
-
-#### Linux
-- Oracle Instant Client for Linux x64
+- Follow the ODPI-C steps below.
 
 ## Building from Source
 
-### Quick Start (Recommended)
+### Quick Start on macOS / Linux
+
+```bash
+git clone https://github.com/BasuruK/OmniInspect.git
+cd OmniInspect
+make build        # pure Go, no cgo; produces ./omniview
+./omniview
+```
+
+### Quick Start on Windows (ODPI-C)
 
 The easiest way to set up and build the project is using the provided setup script:
 
@@ -298,19 +312,14 @@ python scripts/setup_odpi.py --make
 ./omniview
 ```
 
-### Manual Build Steps
+### Manual Build Steps (Windows)
 
-If you prefer to build manually or need more control:
+macOS and Linux need no manual steps (`make build`). On Windows:
 
 #### 1. Install Oracle Instant Client
 
-Download and extract Oracle Instant Client to the appropriate directory:
-
-| Platform | Path | Download URL |
-|----------|------|--------------|
-| macOS ARM64 | `/opt/oracle/instantclient_23_7` | [macOS ARM64 Instant Client download](https://www.oracle.com/database/technologies/instant-client/macos-arm64-downloads.html) |
-| Windows x64 | `C:\oracle_inst\instantclient_23_7` | [Windows x64 Instant Client download](https://www.oracle.com/database/technologies/instant-client/winx64-64-downloads.html) |
-| Linux x64 | `/opt/oracle/instantclient_23_7` | [Linux x64 Instant Client download](https://www.oracle.com/database/technologies/instant-client/linux-x64-downloads.html) |
+Download and extract Oracle Instant Client to `C:\oracle_inst\instantclient_23_7`:
+[Windows x64 Instant Client download](https://www.oracle.com/database/technologies/instant-client/winx64-64-downloads.html)
 
 #### 2. Set Up ODPI-C Library
 
@@ -374,7 +383,7 @@ OmniView supports multiple database configurations with dynamic switching via th
 | `make build` | Build the Go application |
 | `make build VERSION=x.x.x` | Build with specific version |
 | `make run` | Build and run the application |
-| `make odpi` | Build only ODPI-C library |
+| `make odpi` | Build only ODPI-C library (Windows only) |
 | `make deps` | Check/build dependencies |
 | `make clean` | Remove all build artifacts |
 | `make test` | Run tests |
@@ -383,7 +392,7 @@ OmniView supports multiple database configurations with dynamic switching via th
 | `make publish VERSION=x.x.x` | Build, tag and push release (GitHub Actions handles packaging) |
 | `make help` | Show available targets |
 
-> **Important**: Always use `make run` or `make build` instead of `go run cmd/omniview/main.go`. The Makefile sets required CGO environment variables (library paths, rpaths) that are needed for the Oracle ODPI-C driver to compile and link correctly.
+> **Important**: Always use `make run` or `make build` instead of `go run cmd/omniview/main.go`. On Windows the Makefile sets the CGO environment variables (library paths) that the ODPI-C driver needs to compile and link; on macOS/Linux it builds with `CGO_ENABLED=0` for the pure-Go driver.
 
 ## Architecture
 

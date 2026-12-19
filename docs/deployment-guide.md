@@ -33,11 +33,12 @@ The Makefile distinguishes local development from release builds through CGO lin
 
 ### macOS ARM64
 
-- Default Instant Client location: `/opt/oracle/instantclient_23_7`
-- Release rpaths are configured relative to the executable path
+- Pure-Go Oracle driver (go-ora), built with `CGO_ENABLED=0`: no Oracle Instant Client, no ODPI-C, no dylibs. The release tarball holds a single `omniview` binary that depends only on macOS system libraries.
+- `RELEASE=1` and the rpath settings above are Windows/legacy concerns and no longer apply on macOS.
 
 ### Windows
 
+- Still ODPI-C (cgo); the pure-Go driver can be selected with `-tags goora` (see `internal/adapter/storage/oracle/doc.go`)
 - Default Instant Client location: `C:\oracle_inst\instantclient_23_7`
 - Windows-specific icon embedding is handled through the `icon` target and `rsrc`
 
@@ -50,8 +51,7 @@ The repository contains GitHub workflow configuration under `.github/workflows`.
 A usable distribution needs:
 
 - The compiled OmniInspect binary
-- ODPI shared libraries as required by the target platform
-- Oracle Instant Client availability for the target environment
+- On Windows: ODPI shared libraries (`odpi.dll`) and Oracle Instant Client availability. macOS needs neither
 - SQL and init assets required for database package deployment flows
 - User-facing resources where platform packaging expects them
 

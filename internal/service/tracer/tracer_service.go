@@ -233,9 +233,10 @@ func (ts *TracerService) StartEventListener(ctx context.Context, subscriber *dom
 	// Initial processing to handle any existing messages
 	// any remaining messages for the subscriber that was sent before starting the listener will be processed here
 	ts.listenerWg.Add(1)
+	listenerCtx := ts.listenerCtx
 	go func() {
 		defer ts.listenerWg.Done()
-		if err := ts.processBatch(ts.listenerCtx, subscriber); err != nil {
+		if err := ts.processBatch(listenerCtx, subscriber); err != nil && listenerCtx.Err() == nil {
 			logger.Error("initial batch processing failed", "subscriber", subscriber.Name(), "error", err)
 		}
 	}()
@@ -278,6 +279,11 @@ func (ts *TracerService) blockingConsumerLoop(ctx context.Context, subscriber *d
 		// Blocking wait — Oracle holds this call until messages arrive or wait time expires
 		err := ts.processBatch(ctx, subscriber)
 		if err != nil {
+			if ctx.Err() != nil {
+				// Shutdown interrupted the dequeue wait; not a failure.
+				logger.Info("event listener stopping", "subscriber", subscriber.Name())
+				return
+			}
 			logger.Error("batch processing failed", "subscriber", subscriber.Name(), "error", err)
 			select {
 			case <-time.After(errorDelay):

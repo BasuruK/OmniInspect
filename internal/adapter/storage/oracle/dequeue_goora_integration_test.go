@@ -72,6 +72,10 @@ func itAdapter(t *testing.T) *itEnv {
 		t.Fatalf("connect failed: %v", err)
 	}
 	t.Cleanup(func() { _ = oa.Close(ctx) })
+	// The tests use the already-installed package and never deploy it.
+	if ok, err := oa.PackageExists(ctx, "OMNI_TRACER_API"); err != nil || !ok {
+		t.Skipf("OMNI_TRACER_API is not installed (valid) in the test schema (err=%v); these tests never deploy it", err)
+	}
 	return &itEnv{oa: oa, ctx: ctx}
 }
 
@@ -621,5 +625,119 @@ func TestExecuteStatementIgnoresCallerDeadlineGoOra(t *testing.T) {
 	}
 	if _, err := e.oa.Fetch(ctx, "SELECT 1 FROM dual"); err == nil {
 		t.Fatal("Fetch with a cancelled context should fail")
+	}
+}
+
+// How go-ora sends script-like PL/SQL text through ExecuteStatement, checked live
+// without any DDL: a header block comment, apostrophes and colons inside literals and
+// comments, ":=", a trailing ";", LF and CRLF line endings, and statements far larger
+// than the 32 KB / 64 KB marks (the real deploy bodies are about 14 KB).
+func TestExecuteStatementScriptTextGoOra(t *testing.T) {
+	e := itAdapter(t)
+	pad := func(n int, eol string) string {
+		var b strings.Builder
+		for b.Len() < n {
+			b.WriteString("  n := n + 1; -- padding with an apostrophe ' and a :colon" + eol)
+		}
+		return b.String()
+	}
+	for _, eol := range []string{"\n", "\r\n"} {
+		for _, size := range []int{1_000, 40_000, 200_000, 1 << 20} {
+			stmt := "/* header comment, it's here */" + eol +
+				"DECLARE" + eol +
+				"  v VARCHAR2(100) := ':not_a_bind ''quoted'' -- not a comment';" + eol +
+				"  n NUMBER := 0;" + eol +
+				"BEGIN" + eol +
+				"  -- comment with ' and :colon" + eol +
+				"  v := v || ':=';" + eol +
+				pad(size, eol) +
+				"  IF n < 1 OR v IS NULL THEN RAISE_APPLICATION_ERROR(-20999, 'unexpected'); END IF;" + eol +
+				"END;" + eol
+			if err := e.oa.ExecuteStatement(e.ctx, stmt); err != nil {
+				t.Fatalf("eol=%q size=%d (%d bytes): %v", eol, size, len(stmt), err)
+			}
+		}
+	}
+
+	// An error raised from a large block comes back with its ORA code, not a driver error.
+	err := e.oa.ExecuteStatement(e.ctx, "DECLARE n NUMBER := 0;\nBEGIN\n"+pad(100_000, "\n")+"  RAISE_APPLICATION_ERROR(-20007, 'big block failed');\nEND;")
+	if err == nil || !strings.Contains(err.Error(), "ORA-20007") {
+		t.Fatalf("error from a large block = %v", err)
+	}
+	// A statement with a ':name' placeholder but no argument reports an Oracle error, not a hang or panic.
+	if err := e.oa.ExecuteStatement(e.ctx, "BEGIN NULL; IF :missing IS NULL THEN NULL; END IF; END;"); err == nil {
+		t.Log("note: unbound placeholder was accepted")
+	} else {
+		t.Logf("unbound placeholder error: %q", err.Error())
+	}
+}
+
+// The pool may hand any session to any call. Nothing in the package or the app keeps
+// per-session state (no package variables, no session settings, subscribe/unsubscribe are
+// autonomous transactions), so batches dequeued from alternating sessions must still
+// arrive complete and in order, for a subscriber registered from yet another session.
+func TestDequeueGoOra_AcrossSessions(t *testing.T) {
+	e := itAdapter(t)
+	e.oa.db.SetMaxOpenConns(2)
+	sub := e.itSubscriber(t, 5, 2) // registered through the pool (some session)
+
+	sid := func(c *sql.Conn) string {
+		var s string
+		if err := c.QueryRowContext(e.ctx, "SELECT TO_CHAR(SYS_CONTEXT('USERENV','SID')) FROM dual").Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	a, err := e.oa.db.Conn(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := e.oa.db.Conn(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sid(a) == sid(b) {
+		t.Fatal("expected two distinct sessions")
+	}
+
+	const total = 20
+	for i := 0; i < total; i++ {
+		e.send(t, fmt.Sprintf("%s xsession %02d", itLabel, i))
+	}
+	var got []string
+	sessions := map[string]bool{}
+	held := map[string]*sql.Conn{"a": a, "b": b}
+	for round := 0; len(got) < total; round++ {
+		// Free exactly one of the two held sessions so the dequeue must run on it.
+		free := "a"
+		if round%2 == 1 {
+			free = "b"
+		}
+		c := held[free]
+		sessions[sid(c)] = true
+		_ = c.Close()
+		msgs, _, n, err := e.oa.BulkDequeueTracerMessages(e.ctx, sub)
+		if err != nil || n == 0 {
+			t.Fatalf("round %d: n=%d err=%v", round, n, err)
+		}
+		for _, m := range msgs {
+			got = append(got, parseTracer(t, m).Payload)
+		}
+		nc, err := e.oa.db.Conn(e.ctx) // take the freed slot back
+		if err != nil {
+			t.Fatal(err)
+		}
+		held[free] = nc
+	}
+	for _, c := range held {
+		_ = c.Close()
+	}
+	if len(sessions) < 2 {
+		t.Fatalf("dequeues ran on %d session(s), wanted 2", len(sessions))
+	}
+	for i, p := range got {
+		if want := fmt.Sprintf("%s xsession %02d", itLabel, i); p != want {
+			t.Fatalf("position %d: %q, want %q", i, p, want)
+		}
 	}
 }

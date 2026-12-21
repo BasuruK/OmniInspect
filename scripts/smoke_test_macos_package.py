@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
-"""Smoke test for the macOS release tarball.
+"""Smoke test for the macOS release: update tarball, OmniTracer.app and the .dmg.
 
-Usage: python3 -I scripts/smoke_test_macos_package.py <tarball>
+Usage: python3 -I scripts/smoke_test_macos_package.py <tarball> <OmniTracer.app> <dmg> <tag>
 
-Proves: every non-system dylib that omniview and libodpi.dylib (and their
-transitive dependencies) reference resolves to a file inside the extracted
-tarball, and omniview gets past dyld when launched from there.
-Does NOT prove: that a database connection works.
-
-Also prints (non-failing) known limitations of the in-app updater.
+Proves:
+  1. the update tarball holds exactly one regular entry, plainly named "omniview" (the
+     in-app updater flattens entries into the running binary's directory, skips "./"
+     names and rejects entries over 100 MiB, so it can carry the binary and nothing else);
+  2. the app bundle has the expected layout and no loose files in Contents/MacOS,
+     the Oracle client symlinks are intact, and `codesign --verify --strict` passes;
+  3. every non-system dylib that omniview and libodpi (and their transitive
+     dependencies) reference resolves to a file inside the bundle, and omniview gets
+     past dyld when launched from there;
+  4. the .dmg attaches, holds OmniTracer.app and an Applications symlink, and the app
+     inside it verifies too.
+Does NOT prove: that a database connection works, Gatekeeper behaviour, or that Terminal opens.
 """
 import os
+import plistlib
 import re
 import subprocess
 import sys
@@ -114,38 +121,90 @@ def launch(root):
     return []
 
 
-def updater_limits(tarball):
-    print("::group::Known limitation: in-app updater (non-failing)")
+def tarball_problems(tarball):
     with tarfile.open(tarball) as tf:
         members = tf.getmembers()
-        for m in members:
-            if m.isreg() and m.size > UPDATER_MAX_ENTRY:
-                print(f"::warning::updater would reject {m.name} ({m.size} B > {UPDATER_MAX_ENTRY} B entry cap, updater.go:32)")
-        links = [m.name for m in members if not m.isreg() and not m.isdir()]
-        if links:
-            print(f"::warning::updater would drop {len(links)} symlink entries (updater.go:649), e.g. {links[0]}")
-        nested = [m.name for m in members if m.isreg() and "/" in m.name.lstrip("./")]
-        if nested:
-            print(f"::warning::updater flattens nested paths to basename (updater.go:699): {len(nested)} files affected")
-    print("::endgroup::")
+    names = [m.name for m in members]
+    print(f"  tarball entries: {names}")
+    problems = []
+    if names != ["omniview"]:
+        problems.append(f"tarball must contain exactly one entry named 'omniview', found {names}")
+    elif not members[0].isreg():
+        problems.append("'omniview' is not a regular file")
+    elif members[0].size > UPDATER_MAX_ENTRY:
+        problems.append("'omniview' is over the updater's entry size cap")
+    return problems
+
+
+def bundle_problems(app, tag):
+    macos = os.path.join(app, "Contents", "MacOS")
+    problems = []
+    want = {"OmniTracer", "omniview", "third_party", "instantclient_23_7"}
+    have = set(os.listdir(macos)) if os.path.isdir(macos) else set()
+    if have != want:
+        problems.append(f"Contents/MacOS entries {sorted(have)}, want {sorted(want)}")
+    for rel in ("Contents/Info.plist", "Contents/Resources/AppIcon.icns", "Contents/MacOS/OmniTracer",
+                "Contents/MacOS/omniview", "Contents/MacOS/third_party/odpi/lib/libodpi.dylib"):
+        if not os.path.isfile(os.path.join(app, rel)):
+            problems.append(f"missing {rel}")
+    ic = os.path.join(macos, "instantclient_23_7")
+    links = [f for f in os.listdir(ic) if os.path.islink(os.path.join(ic, f))] if os.path.isdir(ic) else []
+    if not links:
+        problems.append("instantclient_23_7 has no symlinks (versioned names were flattened)")
+    big = [f for f in os.listdir(ic) if os.path.isfile(os.path.join(ic, f)) and os.path.getsize(os.path.join(ic, f)) > UPDATER_MAX_ENTRY] if os.path.isdir(ic) else []
+    print(f"  instantclient_23_7: {len(os.listdir(ic))} entries, {len(links)} symlinks, over-100MiB files: {big}")
+    plist = os.path.join(app, "Contents", "Info.plist")
+    if os.path.isfile(plist):
+        with open(plist, "rb") as f:
+            info = plistlib.load(f)
+        m = re.match(r"[0-9]+(\.[0-9]+){0,2}", re.sub(r"^v", "", tag))
+        wantv = m.group(0) if m else "0.0.0"
+        if info.get("CFBundleShortVersionString") != wantv or info.get("CFBundleExecutable") != "OmniTracer":
+            problems.append(f"Info.plist: {info.get('CFBundleShortVersionString')!r} / {info.get('CFBundleExecutable')!r}, want {wantv!r} / 'OmniTracer'")
+    r = subprocess.run(["codesign", "--verify", "--strict", "--verbose=2", app], capture_output=True, text=True)
+    print(f"  codesign --verify --strict: rc={r.returncode} {r.stderr.strip().splitlines()[-1:]}")
+    if r.returncode != 0:
+        problems.append(f"codesign --verify failed: {r.stderr.strip()}")
+    return problems
+
+
+def check_app(app, tag, label):
+    print(f"[{label}] {app}")
+    problems = [f"{label}: {p}" for p in bundle_problems(app, tag)]
+    root = os.path.join(app, "Contents", "MacOS")
+    print("  dependency resolution:")
+    p, _ = check_deps(root)
+    problems += [f"{label}: {x}" for x in p]
+    print("  launch (past dyld?):")
+    problems += [f"{label}: {x}" for x in launch(root)]
+    return problems
 
 
 def main():
-    tarball = os.path.abspath(sys.argv[1])
-    root = tempfile.mkdtemp(prefix="omniview-extract-")
-    subprocess.run(["tar", "-xzf", tarball, "-C", root], check=True)
-    print(f"Extracted {tarball} to {root}")
-    print("Dependency resolution:")
-    problems, odpi = check_deps(root)
-    print("Launch (past dyld?):")
-    problems += launch(root)
-    updater_limits(tarball)
+    if len(sys.argv) != 5:
+        raise SystemExit(__doc__)
+    tarball, app, dmg, tag = (os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3]), sys.argv[4])
+    problems = tarball_problems(tarball)
+    problems += check_app(app, tag, "app")
+    with tempfile.TemporaryDirectory() as mnt:
+        subprocess.run(["hdiutil", "attach", "-nobrowse", "-readonly", "-noverify", "-mountpoint", mnt, dmg], check=True, capture_output=True)
+        try:
+            print(f"[dmg] {sorted(os.listdir(mnt))}")
+            link = os.path.join(mnt, "Applications")
+            if not (os.path.islink(link) and os.readlink(link) == "/Applications"):
+                problems.append("dmg: Applications is not a symlink to /Applications")
+            if os.path.isdir(os.path.join(mnt, "OmniTracer.app")):
+                problems += check_app(os.path.join(mnt, "OmniTracer.app"), tag, "app in dmg")
+            else:
+                problems.append("dmg: OmniTracer.app missing")
+        finally:
+            subprocess.run(["hdiutil", "detach", "-force", mnt], capture_output=True)
     if problems:
         print("\nSMOKE TEST FAILED:")
         for p in problems:
             print(f"::error::{p}")
         sys.exit(1)
-    print("\nSMOKE TEST PASSED: libraries resolve inside the tarball and omniview gets past dyld (no DB connection tested).")
+    print("\nSMOKE TEST PASSED: tarball shape, bundle layout, signature, library resolution and dyld launch (no DB connection tested).")
 
 
 if __name__ == "__main__":

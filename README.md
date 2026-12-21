@@ -88,12 +88,34 @@ The application consists of two main components:
 
 Download the latest release from the [Releases](https://github.com/BasuruK/OmniInspect/releases) page.
 
-1. Open the latest release.
-2. Download the archive for your platform:
-   - macOS Apple Silicon: `omniview-darwin-arm64-*.tar.gz`
-   - Windows x64: `omniview-windows-amd64-*.zip`
-3. Extract the archive.
-4. From the extract directory, run `./omniview` (macOS) or `.\omniview.exe` (Windows PowerShell). The binaries are not installed on PATH.
+### macOS (Apple Silicon)
+
+1. Download `OmniTracer-macos-arm64-<version>.dmg`.
+2. Open it and drag **OmniTracer** onto **Applications**. If you have no admin rights, drag it to `~/Applications` instead (Finder: Go > Home > Applications).
+3. Eject the disk image, then open OmniTracer from Applications. macOS blocks it the first time because the app is not signed with an Apple Developer ID. Allow it once:
+   System Settings > Privacy & Security > scroll down > **Open Anyway** > Open, then enter your login password. (The button is available for about an hour after the blocked attempt.)
+4. OmniTracer opens in Terminal.
+
+Do not run it straight from the disk image or from Downloads. macOS then runs it from a temporary read-only copy and it cannot update itself; it tells you to move it to Applications.
+
+**Updates.** On start, OmniTracer checks for a new release and offers to install it (`Y`). It replaces the binary inside the app (`OmniTracer.app/Contents/MacOS/omniview`) and restarts in the same Terminal window. Release notes of an installed update are saved to `~/Library/Application Support/OmniTracer/RELEASE_NOTES.md`. Updates come from the `omniview-darwin-arm64-<version>.tar.gz` release asset (checked against its `.sha256`); you only need the `.dmg` for the first install. That tarball holds the bare `omniview` binary, for anyone who prefers it without the app.
+
+**Running from a shell.** The program inside the app is a normal command-line binary. Put it on your PATH with one line (no admin rights; the folder must be on your PATH):
+
+```sh
+mkdir -p ~/.local/bin && ln -sf /Applications/OmniTracer.app/Contents/MacOS/omniview ~/.local/bin/omniview
+```
+
+(use `~/Applications/OmniTracer.app/...` if you installed there). Updates still land in the app, because the updater follows the link to the real file. `omniview --version` prints the version.
+
+**Remove.** Drag OmniTracer from Applications to the Bin, and delete `~/Library/Application Support/OmniTracer` and, if you made it, `~/.local/bin/omniview`. OmniTracer keeps its settings and log (`omniview.bolt`, `omniview.key`, `omniview.log`) in the folder it is started from, which is your home folder when opened from the app; delete those too if you want a clean slate.
+
+**Coming from an older macOS release?** Earlier macOS releases do not start, and their update packages were never applicable, so they cannot update themselves. Do one manual download of the `.dmg` and install it as above.
+
+### Windows
+
+1. Download `omniview-windows-amd64-*.zip`.
+2. Extract it and run `.\omniview.exe` from PowerShell. The binary is not installed on PATH. Windows updates itself in place as before.
 
 To build from source instead, see [Building from Source](#building-from-source).
 

@@ -3,7 +3,9 @@ package ui
 import (
 	"OmniView/internal/adapter/logger"
 	"OmniView/internal/adapter/ui/styles"
+	"OmniView/internal/updater"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -33,6 +35,16 @@ func (m *Model) updateLoading(msg tea.Msg) (*Model, tea.Cmd) {
 
 	// Step 0: Update check result (before database connection)
 	case updateCheckResultMsg:
+		var locErr *updater.InstallLocationError
+		if errors.As(msg.err, &locErr) {
+			// An update exists but this copy cannot apply it (translocated or read-only
+			// app). Tell the user how to fix it instead of failing mid-update.
+			logger.Warn("update available but install location is not updatable", "error", msg.err)
+			m.update.checking = false
+			m.update.err = locErr
+			m.loading.current = ""
+			return m, nil
+		}
 		if msg.err != nil {
 			// Update check failed — non-fatal, log warning and proceed
 			logger.Warn("update check failed", "error", msg.err)
@@ -307,9 +319,14 @@ func (m *Model) viewLoading() string {
 
 	if m.update.err != nil {
 		// Show update error with option to continue
+		title, detail := "Update failed", m.update.err.Error()
+		var locErr *updater.InstallLocationError
+		if errors.As(m.update.err, &locErr) {
+			title, detail = "Update available, cannot install here", locErr.UserMessage()
+		}
 		lines = append(lines,
-			styles.LoadingErrorStyle.Render("Update failed"),
-			styles.SubtitleStyle.Width(bodyWidth).Render(m.update.err.Error()),
+			styles.LoadingErrorStyle.Render(title),
+			styles.SubtitleStyle.Width(bodyWidth).Render(detail),
 			"",
 			styles.SubtitleStyle.Render("[Y] Continue without update  [N/Q] Quit"),
 		)

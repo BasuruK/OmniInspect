@@ -26,8 +26,11 @@ import (
 // GitHubRepo is the public GitHub repository to check for releases.
 const GitHubRepo = "BasuruK/OmniInspect"
 
-// gitHubAPIBase is the base URL for the GitHub API.
-const gitHubAPIBase = "https://api.github.com"
+// gitHubAPIBase is the base URL for the GitHub API. It is a variable only so that
+// tests can point it at a local server (unit tests assign it; the end-to-end check
+// builds a binary with -ldflags "-X OmniView/internal/updater.gitHubAPIBase=...").
+// Release builds never override it.
+var gitHubAPIBase = "https://api.github.com"
 
 const maxArchiveEntrySize int64 = 100 * 1024 * 1024
 const maxExtractedArchiveSize int64 = 500 * 1024 * 1024
@@ -94,6 +97,12 @@ func CheckForUpdate(ctx context.Context, currentVersion string) (*UpdateInfo, er
 		return nil, domain.ErrNoMatchingReleaseAsset
 	}
 
+	// Do not offer an update this install cannot apply (translocated or read-only
+	// app location on macOS/unix). Windows never blocks here.
+	if err := checkInstallLocation(); err != nil {
+		return nil, err
+	}
+
 	return &UpdateInfo{
 		Available:      true,
 		CurrentVersion: currentVersion,
@@ -158,19 +167,25 @@ func DownloadAndApply(ctx context.Context, info *UpdateInfo, progressFn func(sta
 
 	progress("Extracting...")
 
-	// Extract the archive into the same directory as the running binary
-	if err := extractArchive(tmpFile, selfDir, selfPath); err != nil {
+	// Windows: extract into the binary's directory (unchanged).
+	// Unix: stage, verify the new binary, then swap it in (see install_unix.go).
+	if err := applyArchive(tmpFile, selfDir, selfPath, info.NewVersion); err != nil {
 		return fmt.Errorf("extraction failed: %w", err)
 	}
 
-	// Write RELEASE_NOTES.md in the same directory as the binary. A failure here
-	// is non-fatal — the binary has already been swapped in and the user can
-	// still read release notes from GitHub — but it is logged for diagnosis.
-	if err := writeReleaseNotes(selfDir, release); err != nil {
+	// Write RELEASE_NOTES.md. A failure here is non-fatal, the binary has already
+	// been swapped in and the user can still read release notes from GitHub, but it
+	// is logged for diagnosis. Where the file goes is platform-specific
+	// (releaseNotesDir): next to the binary on Windows, per-user directory on unix.
+	notesDir, notesErr := releaseNotesDir(selfDir)
+	if notesErr == nil {
+		notesErr = writeReleaseNotes(notesDir, release)
+	}
+	if notesErr != nil {
 		logger.Error("writeReleaseNotes failed",
 			"release", release.TagName,
-			"dir", selfDir,
-			"err", err,
+			"dir", notesDir,
+			"err", notesErr,
 		)
 	}
 
@@ -847,79 +862,6 @@ func writeReleaseNotes(dir string, release *githubRelease) error {
 
 	path := filepath.Join(dir, "RELEASE_NOTES.md")
 	return os.WriteFile(path, []byte(content), 0644)
-}
-
-// restartGracePeriod is how long we wait after StartProcess returns to confirm
-// the child actually launched. If the child dies within this window — for
-// example because the new binary is corrupt or a required shared library
-// could not be loaded — we roll back to the .old backup instead of stranding
-// the user with a broken install.
-const restartGracePeriod = 500 * time.Millisecond
-
-// restartSelf launches a new instance of the binary and exits the current process.
-// The child is started in its own process group so signals sent to the parent's
-// group (e.g. SIGHUP from a closing terminal) do not propagate to the new instance.
-// If the child exits within restartGracePeriod the previous binary is restored
-// from the .old backup and an error is returned without exiting the parent.
-func restartSelf(selfPath string) error {
-	args := os.Args
-	env := os.Environ()
-	oldPath := selfPath + ".old"
-
-	// Record whether a .old backup exists so we know whether restoration is
-	// possible if the new child fails to start.
-	hadOldBackup := false
-	if _, err := os.Stat(oldPath); err == nil {
-		hadOldBackup = true
-	}
-
-	proc, err := os.StartProcess(selfPath, args, &os.ProcAttr{
-		Dir:   filepath.Dir(selfPath),
-		Env:   env,
-		Files: []*os.File{os.Stdin, os.Stdout, os.Stderr},
-		Sys:   detachSysProcAttr(),
-	})
-	if err != nil {
-		return fmt.Errorf("failed to restart: %w", err)
-	}
-
-	// Wait briefly to confirm the child actually started.
-	type waitResult struct {
-		state *os.ProcessState
-		err   error
-	}
-	waitCh := make(chan waitResult, 1)
-	go func() {
-		state, err := proc.Wait()
-		waitCh <- waitResult{state: state, err: err}
-	}()
-
-	select {
-	case result := <-waitCh:
-		// A clean exit (e.g. the new version printed a one-shot message and
-		// exited 0 within the grace period) is a successful run, not a failure
-		// to start. The new binary is on disk; terminate the parent so the
-		// running process matches the reported successful update.
-		if result.err == nil && result.state.Success() {
-			os.Exit(0)
-		}
-		if hadOldBackup {
-			if restoreErr := restoreOldBackups(selfPath); restoreErr != nil {
-				return fmt.Errorf("restart: child exited (state: %s) and restore failed: %w", result.state, restoreErr)
-			}
-		}
-		if result.err != nil {
-			return fmt.Errorf("restart: child process exited immediately: %w", result.err)
-		}
-		return fmt.Errorf("restart: child process exited immediately (state: %s)", result.state)
-	case <-time.After(restartGracePeriod):
-	}
-
-	// Detach the child so it survives our exit.
-	proc.Release()
-	os.Exit(0)
-
-	return nil // Unreachable, but satisfies the compiler
 }
 
 // restoreOldBackups renames the binary's ".old" backup and any sibling shared

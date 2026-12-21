@@ -131,3 +131,4 @@ jobs:
             dist/omniview-windows-amd64/*.sha256
             dist/omniview-darwin-arm64/*.tar.gz
             dist/omniview-darwin-arm64/*.sha256
+            dist/omnitracer-macos-arm64-dmg/*.dmg

@@ -22,6 +22,14 @@ import (
 func main() {
 	omniApp := app.New()
 
+	// "omniview --version" prints the build version and exits before anything else
+	// runs (no log file, no database). The updater runs the downloaded binary this
+	// way to check it before swapping it in.
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Printf("omniview %s\n", omniApp.GetVersion())
+		return
+	}
+
 	if err := run(omniApp); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)

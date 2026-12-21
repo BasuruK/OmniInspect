@@ -1,4 +1,5 @@
-# Builds, packages and smoke-tests the macOS arm64 release tarball (one pure-Go binary).
+# Builds, packages and smoke-tests the macOS arm64 release tarball (one pure-Go binary)
+# and the unsigned OmniTracer .dmg (ad-hoc signed OmniTracer.app inside).
 # Reused by release.yml (tag pushes, which then publish) and run on every pull
 # request so a broken Mac package is caught before a release, not after.
 # This workflow never publishes anything.
@@ -83,3 +84,25 @@ jobs:
           path: |
             omniview-darwin-arm64-${{ env.PKG_VERSION }}.tar.gz
             omniview-darwin-arm64-${{ env.PKG_VERSION }}.tar.gz.sha256
+
+      # OmniTracer.app = launcher + the same omniview binary as the tarball, ad-hoc signed
+      # (a bundle with no signature is invalid, not "unsigned"). The .dmg is for first install;
+      # the tarball above stays the in-app update package. Intel would need a second binary
+      # (GOARCH=amd64, pure Go so it cross-compiles on this runner), a second launcher build
+      # and a second dmg/tarball pair, since the updater's asset name carries the arch.
+      - name: Build OmniTracer.app and .dmg
+        run: scripts/package_macos_app.sh "${{ env.PKG_VERSION }}" omniview dist-dmg
+        env:
+          CGO_ENABLED: 0
+
+      - name: Smoke test app bundle and .dmg
+        run: python3 -I scripts/smoke_test_macos_dmg.py "dist-dmg/OmniTracer-macos-arm64-${{ env.PKG_VERSION }}.dmg" dist-dmg/OmniTracer.app "${{ env.PKG_VERSION }}"
+
+      # Pull requests: fetch with `gh run download <run-id> -n omnitracer-macos-arm64-dmg`
+      # (a browser download adds the quarantine attribute, gh does not).
+      - name: Upload .dmg artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: omnitracer-macos-arm64-dmg
+          path: dist-dmg/OmniTracer-macos-arm64-${{ env.PKG_VERSION }}.dmg
+          if-no-files-found: error

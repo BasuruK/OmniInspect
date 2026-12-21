@@ -67,6 +67,14 @@ var (
 	ErrNoUpdateInfo           = errors.New("no update info provided")
 	ErrUnsafeArchivePath      = errors.New("unsafe archive path")
 
+	// ErrUpdateLocationNotWritable: the running binary sits somewhere an update cannot
+	// be written (read-only volume, translocated app, no write permission).
+	ErrUpdateLocationNotWritable = errors.New("install location is not updatable")
+	// ErrUpdateBinaryMissing: the release archive has no entry for the program binary.
+	ErrUpdateBinaryMissing = errors.New("release archive has no omniview binary")
+	// ErrUpdateVerificationFailed: the downloaded binary failed its pre-swap check.
+	ErrUpdateVerificationFailed = errors.New("downloaded binary failed verification")
+
 	// Webhook config errors
 	ErrWebhookConfigNotFound = errors.New("webhook config not found")
 

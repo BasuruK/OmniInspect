@@ -544,7 +544,7 @@ Contributions are welcome. Please feel free to submit a Pull Request.
 
 ## License
 
-Copyright (c) 2026 Basuru Balasuriya. All Rights Reserved.
+Copyright (c) 2027 Basuru Balasuriya. All Rights Reserved.
 
 This software is the exclusive property of Basuru Balasuriya ("the Author"). See the [LICENSE](LICENSE) file for full terms and conditions.
 
@@ -563,10 +563,10 @@ If you use OmniView in your research or project, please cite it using the follow
 ### BibTeX
 
 ```bibtex
-@software{Balasuriya2026OmniView,
+@software{Balasuriya2027OmniView,
   author  = {Basuru Balasuriya},
   title   = {OmniView: Oracle Database Message Passing TUI Application},
-  year    = {2026},
+  year    = {2027},
   url     = {https://github.com/BasuruK/OmniInspect},
   license = {Proprietary}
 }
@@ -574,11 +574,11 @@ If you use OmniView in your research or project, please cite it using the follow
 
 ### APA Style
 
-Balasuriya, B. (2026). *OmniView: Oracle Database Message Passing TUI Application* (Version 0.1.1) [Software]. Retrieved from https://github.com/BasuruK/OmniInspect
+Balasuriya, B. (2027). *OmniView: Oracle Database Message Passing TUI Application* (Version 0.1.1) [Software]. Retrieved from https://github.com/BasuruK/OmniInspect
 
 ### Chicago Style
 
-Balasuriya, Basuru. 2026. *OmniView: Oracle Database Message Passing TUI Application* (Version 0.1.1). Software. https://github.com/BasuruK/OmniInspect.
+Balasuriya, Basuru. 2027. *OmniView: Oracle Database Message Passing TUI Application* (Version 0.1.1). Software. https://github.com/BasuruK/OmniInspect.
 
 ---
 
